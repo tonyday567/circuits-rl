@@ -52,7 +52,8 @@ where
 import Circuit.Category (id, (.))
 import Circuit.Channel (Step (Step))
 import Circuit.Poly (Dir, Mono, Poly (..), Pos, monoDir, monoIn)
-import Circuit.Prob (Prob (..), embed, score)
+import Circuit.Prob (Prob, PureProb, embed, pureToProb, runPureProb, score)
+import Data.Functor.Identity (Identity)
 import Data.List (foldl', maximumBy)
 import Data.Ord (comparing)
 import Data.Void (Void, absurd)
@@ -129,32 +130,32 @@ optimalPolicy gamma v s = maximumBy (comparing (\a -> bellmanPolicy gamma a v s)
 
 -- | State-dependent score modality. Not exported by 'Circuit.Prob' because it
 -- leaks the input into the scalar map; useful for RL rewards.
-scoreBy :: (a -> r -> r) -> Prob (->) r a a
-scoreBy f = Prob $ \k (x, a) -> f a (k (x, a))
+scoreBy :: (a -> r -> r) -> PureProb r a a
+scoreBy f = pureToProb $ \k (x, a) -> f a (k (x, a))
 
 -- | Transition as a Prob morphism.
-transP :: Action -> Prob (->) Double State State
+transP :: Action -> PureProb Double State State
 transP = embed . step
 
 -- | Reward as a state-dependent score modality.
-rewardP :: Prob (->) Double State State
+rewardP :: PureProb Double State State
 rewardP = scoreBy (\s v -> reward s + v)
 
 -- | Discount as a scalar score modality.
-discountP :: Double -> Prob (->) Double State State
+discountP :: Double -> PureProb Double State State
 discountP gamma = score (gamma *)
 
 -- | Bellman backup for a fixed action, expressed as three Prob morphisms:
 -- reward, then discount, then transition. The contravariant composition in
 -- 'Prob' reads right-to-left on continuations, so the written order is the
 -- operational order.
-bellmanP :: Double -> Action -> Prob (->) Double State State
+bellmanP :: Double -> Action -> PureProb Double State State
 bellmanP gamma a = transP a . discountP gamma . rewardP
 
 -- | Apply a Prob Bellman backup to a value function at a state.
 backupP :: Double -> Action -> (State -> Double) -> State -> Double
 backupP gamma a v s =
-  runProb (bellmanP gamma a) (\(_, s') -> v s') ((), s)
+  runPureProb (bellmanP gamma a) (\(_, s') -> v s') ((), s)
 
 -- ---------------------------------------------------------------------------
 -- Discounted-return oracle
@@ -172,7 +173,7 @@ backupP gamma a v s =
 discountedReturn :: Double -> Action -> Int -> State -> Double
 discountedReturn gamma a n s =
   let chainP = foldr (.) id (replicate n (bellmanP gamma a))
-   in runProb chainP (\((), _) -> 0) ((), s)
+   in runPureProb chainP (\((), _) -> 0) ((), s)
 
 -- | Closed-form discounted return on a deterministic chain.
 --
@@ -259,7 +260,7 @@ instance Semiring Double where
 expectSystem ::
   (Eq s, Semiring r) =>
   [s] ->
-  Step (,) (,) s s (Prob (->) r) (Either Void i) (o, ()) ->
+  Step (,) (,) s s (Prob Identity r) (Either Void i) (o, ()) ->
   [i] ->
   (s -> r) ->
   s ->
@@ -273,7 +274,7 @@ expectSystem states sys is q s0 =
     stepDist dist i s' =
       foldl' sAdd sZero [dist s `sMul` pTrans s i s' | s <- states]
     pTrans s i s' =
-      runProb
+      runPureProb
         sysStep
         (\((), (s'', _)) -> if s' == s'' then sOne else sZero)
         ((), (s, monoIn i))
@@ -281,8 +282,8 @@ expectSystem states sys is q s0 =
 -- | The gridworld as a controlled stochastic system.
 --
 -- Input: action ('L' or 'R'). Output: full state observation.
-gridSystem :: Step (,) (,) State State (Prob (->) Double) (Either Void Action) (State, ())
-gridSystem = Step $ Prob $ \k (x, (s, d)) ->
+gridSystem :: Step (,) (,) State State (Prob Identity Double) (Either Void Action) (State, ())
+gridSystem = Step $ pureToProb $ \k (x, (s, d)) ->
   let s' = step (monoDir d) s
    in k (x, (s', (s', ())))
 
@@ -295,8 +296,8 @@ gridSystem = Step $ Prob $ \k (x, (s, d)) ->
 -- This matches the instance-table claim that the MDP row uses
 -- @Mono a (s', r)@.  The reward is pinned on the current state to match
 -- 'bellmanSystem' / 'bellmanOpt'.
-mdpSystem :: Step (,) (,) State State (Prob (->) Double) (Either Void Action) ((State, Double), ())
-mdpSystem = Step $ Prob $ \k (x, (s, d)) ->
+mdpSystem :: Step (,) (,) State State (Prob Identity Double) (Either Void Action) ((State, Double), ())
+mdpSystem = Step $ pureToProb $ \k (x, (s, d)) ->
   let a = monoDir d
       s' = step a s
    in k (x, (s', ((s', reward s), ())))
@@ -304,7 +305,7 @@ mdpSystem = Step $ Prob $ \k (x, (s, d)) ->
 -- | Check one deterministic MDP step by continuation.
 mdpCheck :: Action -> State -> State -> Double -> Bool
 mdpCheck a s expectedS' expectedR =
-  runProb mdpStep checkCont ((), (s, monoIn a)) == 1.0
+  runPureProb mdpStep checkCont ((), (s, monoIn a)) == 1.0
   where
     Step mdpStep = mdpSystem
     checkCont (_, (_sNext, ((s'', r), ()))) =
@@ -334,10 +335,10 @@ pomdpSystem ::
     (,)
     State
     State
-    (Prob (->) Double)
+    (Prob Identity Double)
     (Dir (Prod (Konst State) (Mono Action Observation)))
     (Pos (Prod (Konst State) (Mono Action Observation)))
-pomdpSystem = Step $ Prob $ \k (x, (s, d)) ->
+pomdpSystem = Step $ pureToProb $ \k (x, (s, d)) ->
   case d of
     Left v -> absurd v
     Right dMono -> case dMono of
@@ -350,7 +351,7 @@ pomdpSystem = Step $ Prob $ \k (x, (s, d)) ->
 -- | Check one deterministic POMDP step by continuation.
 pomdpCheck :: Action -> State -> State -> Observation -> Bool
 pomdpCheck a s expectedS' expectedO =
-  runProb pomdpStep checkCont ((), (s, Right (monoIn a))) == 1.0
+  runPureProb pomdpStep checkCont ((), (s, Right (monoIn a))) == 1.0
   where
     Step pomdpStep = pomdpSystem
     checkCont (_, (_sNext, (hidden, (obs, ())))) =

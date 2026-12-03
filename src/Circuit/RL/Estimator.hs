@@ -2,7 +2,7 @@
 --
 -- The instance table (loom/instance-table.md §1) names two estimator axes:
 --
--- * REINFORCE (score-function): @Prob (->) (Dual r)@ — the continuation
+-- * REINFORCE (score-function): @PureProb (Dual r)@ — the continuation
 --   carries a gradient component that accumulates via the dual-number product
 --   rule: @(v,g)·(v',g') = (v·v', v·g' + g·v')@.  The log-policy score
 --   function injects gradient-weighted-by-reward exactly when the continuation
