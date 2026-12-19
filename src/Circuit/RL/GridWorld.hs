@@ -51,12 +51,11 @@ where
 
 import Circuit.Category (id, (.))
 import Circuit.Channel (Step (Step))
-import Circuit.Poly (Dir, Mono, Poly (..), Pos, monoDir, monoIn)
+import Circuit.Poly (Dir, Mono, Pos)
 import Circuit.Prob (Prob, PureProb, embed, pureToProb, runPureProb, score)
 import Data.Functor.Identity (Identity)
 import Data.List (foldl', maximumBy)
 import Data.Ord (comparing)
-import Data.Void (Void, absurd)
 import Prelude hiding (id, (.))
 
 -- | A one-dimensional chain of four states; 'Goal' is the absorbing target.
@@ -260,7 +259,7 @@ instance Semiring Double where
 expectSystem ::
   (Eq s, Semiring r) =>
   [s] ->
-  Step (,) (,) s s (Prob Identity r) (Either Void i) (o, ()) ->
+  Step (,) (,) s s (Prob Identity r) i o ->
   [i] ->
   (s -> r) ->
   s ->
@@ -277,15 +276,15 @@ expectSystem states sys is q s0 =
       runPureProb
         sysStep
         (\((), (s'', _)) -> if s' == s'' then sOne else sZero)
-        ((), (s, monoIn i))
+        ((), (s, i))
 
 -- | The gridworld as a controlled stochastic system.
 --
 -- Input: action ('L' or 'R'). Output: full state observation.
-gridSystem :: Step (,) (,) State State (Prob Identity Double) (Either Void Action) (State, ())
+gridSystem :: Step (,) (,) State State (Prob Identity Double) Action State
 gridSystem = Step $ pureToProb $ \k (x, (s, d)) ->
-  let s' = step (monoDir d) s
-   in k (x, (s', (s', ())))
+  let s' = step d s
+   in k (x, (s', s'))
 
 -- ---------------------------------------------------------------------------
 -- MDP and POMDP polynomial shapes
@@ -296,19 +295,19 @@ gridSystem = Step $ pureToProb $ \k (x, (s, d)) ->
 -- This matches the instance-table claim that the MDP row uses
 -- @Mono a (s', r)@.  The reward is pinned on the current state to match
 -- 'bellmanSystem' / 'bellmanOpt'.
-mdpSystem :: Step (,) (,) State State (Prob Identity Double) (Either Void Action) ((State, Double), ())
+mdpSystem :: Step (,) (,) State State (Prob Identity Double) Action (State, Double)
 mdpSystem = Step $ pureToProb $ \k (x, (s, d)) ->
-  let a = monoDir d
+  let a = d
       s' = step a s
-   in k (x, (s', ((s', reward s), ())))
+   in k (x, (s', (s', reward s)))
 
 -- | Check one deterministic MDP step by continuation.
 mdpCheck :: Action -> State -> State -> Double -> Bool
 mdpCheck a s expectedS' expectedR =
-  runPureProb mdpStep checkCont ((), (s, monoIn a)) == 1.0
+  runPureProb mdpStep checkCont ((), (s, a)) == 1.0
   where
     Step mdpStep = mdpSystem
-    checkCont (_, (_sNext, ((s'', r), ()))) =
+    checkCont (_, (_sNext, (s'', r))) =
       if s'' == expectedS' && r == expectedR then 1.0 else 0.0
 
 -- | POMDP observation: coarse location, not the true state.
@@ -322,13 +321,14 @@ observe S1 = Near
 observe S2 = Near
 observe Goal = AtGoal
 
--- | POMDP interface: hidden state carried as a 'Konst' position, external loop
+-- | POMDP interface: hidden state carried as a position, external loop
 -- is action in / observation out.
 --
--- This matches the instance-table claim that the POMDP row uses a state-hiding
--- @Prod (Konst s) (Mono a o)@.  The @Konst s@ position exposes the hidden
--- state as output but supplies no direction, so the external agent cannot feed
--- it back as input.
+-- This matches the instance-table claim that the POMDP row uses a
+-- state-hiding @Mono Action (State, Observation)@ (formerly
+-- @Prod (Konst State) (Mono Action Observation)@).  The hidden state is
+-- exposed as part of the output position and supplies no direction, so the
+-- external agent cannot feed it back as input.
 pomdpSystem ::
   Step
     (,)
@@ -336,25 +336,20 @@ pomdpSystem ::
     State
     State
     (Prob Identity Double)
-    (Dir (Prod (Konst State) (Mono Action Observation)))
-    (Pos (Prod (Konst State) (Mono Action Observation)))
-pomdpSystem = Step $ pureToProb $ \k (x, (s, d)) ->
-  case d of
-    Left v -> absurd v
-    Right dMono -> case dMono of
-      Left v -> absurd v
-      Right a ->
-        let s' = step a s
-            o = observe s'
-         in k (x, (s', (s', (o, ()))))
+    (Dir (Mono Action (State, Observation)))
+    (Pos (Mono Action (State, Observation)))
+pomdpSystem = Step $ pureToProb $ \k (x, (s, a)) ->
+  let s' = step a s
+      o = observe s'
+   in k (x, (s', (s', o)))
 
 -- | Check one deterministic POMDP step by continuation.
 pomdpCheck :: Action -> State -> State -> Observation -> Bool
 pomdpCheck a s expectedS' expectedO =
-  runPureProb pomdpStep checkCont ((), (s, Right (monoIn a))) == 1.0
+  runPureProb pomdpStep checkCont ((), (s, a)) == 1.0
   where
     Step pomdpStep = pomdpSystem
-    checkCont (_, (_sNext, (hidden, (obs, ())))) =
+    checkCont (_, (_sNext, (hidden, obs))) =
       if hidden == expectedS' && obs == expectedO then 1.0 else 0.0
 
 -- | One-step Bellman optimality backup via 'Step (,) (,) (Prob)'.
