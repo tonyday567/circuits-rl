@@ -14,7 +14,7 @@ description:
   Reinforcement learning interpreted through the circuits substrate:
   value functions as continuations, Bellman backup as composition in Prob,
   and value iteration as a fold. Follows the frontier circuits-rl spike;
-  System (Prob arr r) s (Mono i o) packaging is the next slice.
+  System (Prob arr r) s (Uniform i o) packaging is the next slice.
 
 build-type: Simple
 tested-with:
