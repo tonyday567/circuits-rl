@@ -74,14 +74,14 @@ main = do
             (\s -> approx (valueIterSystem 4 0.9 s) (valueIter 4 0.9 s))
             [S0, S1, S2, Goal],
         -- -----------------------------------------------------------------------
-        -- W3: MDP / POMDP polynomial shape oracles
+        -- W3: MDP / POMDP interface shape oracles
         -- -----------------------------------------------------------------------
-        check "MDP Moore (,) uses Mono Action (State, Double)" $
+        check "MDP Moore (,) uses Uniform Action (State, Double)" $
           mdpCheck R S0 S1 (-1.0)
             && mdpCheck R S1 S2 (-1.0)
             && mdpCheck R S2 Goal (-1.0)
             && mdpCheck L S1 S0 (-1.0),
-        check "POMDP Moore (,) uses Mono Action (State, Observation)" $
+        check "POMDP Moore (,) uses Uniform Action (State, Observation)" $
           pomdpCheck R S0 S1 Near
             && pomdpCheck R S1 S2 Near
             && pomdpCheck R S2 Goal AtGoal

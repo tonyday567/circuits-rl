@@ -51,8 +51,8 @@ where
 
 import Circuit.Category (id, (.))
 import Circuit.Channel (Step (Step))
-import Circuit.Poly (Dir, Mono, Pos)
 import Circuit.Prob (Prob, PureProb, embed, pureToProb, runPureProb, score)
+import Circuit.Uniform (Dir, Pos, Uniform)
 import Data.Functor.Identity (Identity)
 import Data.List (foldl', maximumBy)
 import Data.Ord (comparing)
@@ -254,7 +254,7 @@ instance Semiring Double where
   sOne = 1
 
 -- | Step a finite-state stochastic system by expectation, exactly as in
--- the circuits keystone, but specialised to 'Mono i o' with full state
+-- the circuits keystone, but specialised to 'Uniform i o' with full state
 -- observation.
 expectSystem ::
   (Eq s, Semiring r) =>
@@ -293,7 +293,7 @@ gridSystem = Step $ pureToProb $ \k (x, (s, d)) ->
 -- | MDP interface: action in, next-state and reward out.
 --
 -- This matches the instance-table claim that the MDP row uses
--- @Mono a (s', r)@.  The reward is pinned on the current state to match
+-- @Uniform a (s', r)@.  The reward is pinned on the current state to match
 -- 'bellmanSystem' / 'bellmanOpt'.
 mdpSystem :: Step (,) (,) State State (Prob Identity Double) Action (State, Double)
 mdpSystem = Step $ pureToProb $ \k (x, (s, d)) ->
@@ -325,8 +325,7 @@ observe Goal = AtGoal
 -- is action in / observation out.
 --
 -- This matches the instance-table claim that the POMDP row uses a
--- state-hiding @Mono Action (State, Observation)@ (formerly
--- @Prod (Konst State) (Mono Action Observation)@).  The hidden state is
+-- state-hiding @Uniform Action (State, Observation)@ interface.  The hidden state is
 -- exposed as part of the output position and supplies no direction, so the
 -- external agent cannot feed it back as input.
 pomdpSystem ::
@@ -336,8 +335,8 @@ pomdpSystem ::
     State
     State
     (Prob Identity Double)
-    (Dir (Mono Action (State, Observation)))
-    (Pos (Mono Action (State, Observation)))
+    (Dir (Uniform Action (State, Observation)))
+    (Pos (Uniform Action (State, Observation)))
 pomdpSystem = Step $ pureToProb $ \k (x, (s, a)) ->
   let s' = step a s
       o = observe s'
