@@ -1,6 +1,6 @@
 cabal-version: 3.0
 name: circuits-rl
-version: 0.1.0.0
+version: 0.2.0.0
 license: BSD-3-Clause
 license-file: LICENSE
 copyright: Tony Day (c) 2026
@@ -12,9 +12,15 @@ bug-reports: https://github.com/tonyday567/circuits-rl/issues
 synopsis: Reinforcement learning as Prob composition over circuits
 description:
   Reinforcement learning interpreted through the circuits substrate:
-  value functions as continuations, Bellman backup as composition in Prob,
-  and value iteration as a fold. Follows the frontier circuits-rl spike;
-  System (Prob arr r) s (Uniform i o) packaging is the next slice.
+  a value function is a continuation, Bellman backup is composition in
+  Prob, and the discounted return is the backup composed n times.
+
+  The library is the composition kernel plus one analytic example:
+  @Circuit.RL.Bellman@ holds reward, discount, transition, backup and
+  n-step return; @Circuit.RL.Estimator@ holds the exact expectations of
+  the score-function and pathwise gradients for a Gaussian policy with a
+  quadratic reward. Concrete environments, direct Bellman recurrences and
+  finite-horizon witnesses live in the executables, not the library.
 
 build-type: Simple
 tested-with:
@@ -46,8 +52,8 @@ library
   default-language: GHC2024
   hs-source-dirs: src
   exposed-modules:
+    Circuit.RL.Bellman
     Circuit.RL.Estimator
-    Circuit.RL.GridWorld
 
   build-depends:
     base >=4.20 && <5,
@@ -59,6 +65,9 @@ executable circuits-rl-axioma
   default-language: GHC2024
   hs-source-dirs: app
   main-is: axioma.hs
+  other-modules: Example.GridWorld
   build-depends:
     base >=4.20 && <5,
+    circuits >=0.3 && <0.4,
+    circuits-prob >=0.1 && <0.2,
     circuits-rl,

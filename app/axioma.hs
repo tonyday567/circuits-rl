@@ -1,7 +1,7 @@
 module Main where
 
 import Circuit.RL.Estimator
-import Circuit.RL.GridWorld
+import Example.GridWorld
 import Prelude hiding (id, (.))
 
 approx :: Double -> Double -> Bool
@@ -45,7 +45,7 @@ main = do
         check "Discount oracle: 4-step from S0 exact" $
           discountedReturn 0.5 R 4 S0 == -0.5
             && closedFormReturn 0.5 R 4 S0 == -0.5,
-        check "Discount oracle: Prob == closed form, all n≤5, all states" $
+        check "Discount oracle: Prob == closed form, all n<=5, all states" $
           all
             (\(n, s) -> discountedReturn 0.5 R n s == closedFormReturn 0.5 R n s)
             [(n, s) | n <- [1 .. 5], s <- [S0, S1, S2, Goal]],
@@ -54,13 +54,13 @@ main = do
             && closedFormReturn 0.5 R 2 S0 == -1.5
             && closedFormReturn 0.5 R 3 S0 == -1.75
             && closedFormReturn 0.5 R 4 S0 == -0.5,
-        check "GridWorld tropical shortestPath 0" $
-          let Tropical x = shortestPath 0 S0 in isInfinite x,
-        check "GridWorld tropical shortestPath hand values" $
-          let Tropical d0 = shortestPath 1 S0
-              Tropical d1 = shortestPath 2 S0
-              Tropical d2 = shortestPath 3 S0
-              Tropical d3 = shortestPath 3 Goal
+        check "GridWorld min-plus shortestPath 0" $
+          isInfinite (shortestPath 0 S0),
+        check "GridWorld min-plus shortestPath hand values" $
+          let d0 = shortestPath 1 S0
+              d1 = shortestPath 2 S0
+              d2 = shortestPath 3 S0
+              d3 = shortestPath 3 Goal
            in isInfinite d0 && isInfinite d1 && approx d2 3 && d3 == 0,
         check "GridWorld Moore (,) (Prob) typechecks" $
           length [valueIterSystem 0 0.9 S0, valueIterSystem 0 0.9 Goal] == 2,
@@ -73,9 +73,9 @@ main = do
           all
             (\s -> approx (valueIterSystem 4 0.9 s) (valueIter 4 0.9 s))
             [S0, S1, S2, Goal],
-        -- -----------------------------------------------------------------------
-        -- W3: MDP / POMDP interface shape oracles
-        -- -----------------------------------------------------------------------
+        -- ---------------------------------------------------------------------
+        -- MDP / POMDP interface shape oracles
+        -- ---------------------------------------------------------------------
         check "MDP Moore (,) uses Uniform Action (State, Double)" $
           mdpCheck R S0 S1 (-1.0)
             && mdpCheck R S1 S2 (-1.0)
@@ -86,47 +86,37 @@ main = do
             && pomdpCheck R S1 S2 Near
             && pomdpCheck R S2 Goal AtGoal
             && pomdpCheck L S1 S0 Far,
-        -- -----------------------------------------------------------------------
-        -- W2: REINFORCE == pathwise oracle
-        -- -----------------------------------------------------------------------
-        check "Estimator Dual product rule" $
-          getDual (Dual (2 :: Double, 3) * Dual (5, 7)) == (10, 2 * 7 + 3 * 5),
-        check "REINFORCE == closed form at θ=3, σ=0.5, a_target=1" $
-          reinforceGrad 3.0 0.5 1.0 == closedFormGrad 3.0 0.5 1.0,
-        check "Pathwise == closed form at θ=3, σ=0.5, a_target=1" $
-          pathwiseGrad 3.0 0.5 1.0 == closedFormGrad 3.0 0.5 1.0,
-        check "REINFORCE == pathwise at θ=3, σ=0.5, a_target=1" $
-          reinforceGrad 3.0 0.5 1.0 == pathwiseGrad 3.0 0.5 1.0,
-        check "Closed form exact: ∇J(θ=3, a_target=1) = -4" $
-          closedFormGrad 3.0 0.5 1.0 == -4.0,
-        check "REINFORCE / closed form sweep over θ ∈ [0, 10]" $
+        -- ---------------------------------------------------------------------
+        -- Analytic estimator expectations: score (REINFORCE) == pathwise == dJ
+        -- ---------------------------------------------------------------------
+        check "score expectation == closed form at theta=3, sigma=0.5, a_target=1" $
+          analyticScoreGrad 3.0 0.5 1.0 == analyticPolicyGrad 3.0 0.5 1.0,
+        check "pathwise expectation == closed form at theta=3, sigma=0.5, a_target=1" $
+          analyticPathwiseGrad 3.0 0.5 1.0 == analyticPolicyGrad 3.0 0.5 1.0,
+        check "score == pathwise at theta=3, sigma=0.5, a_target=1" $
+          analyticScoreGrad 3.0 0.5 1.0 == analyticPathwiseGrad 3.0 0.5 1.0,
+        check "closed form exact: dJ(theta=3, a_target=1) = -4" $
+          analyticPolicyGrad 3.0 0.5 1.0 == -4.0,
+        check "score / closed form sweep over theta in [0, 10]" $
           all
-            ( \theta ->
-                reinforceGrad theta 0.5 1.0 == closedFormGrad theta 0.5 1.0
-            )
+            (\theta -> analyticScoreGrad theta 0.5 1.0 == analyticPolicyGrad theta 0.5 1.0)
             [0, 0.5, 1, 2, 3, 5, 7, 10],
-        check "Pathwise / closed form sweep over θ ∈ [0, 10]" $
+        check "pathwise / closed form sweep over theta in [0, 10]" $
           all
-            ( \theta ->
-                pathwiseGrad theta 0.5 1.0 == closedFormGrad theta 0.5 1.0
-            )
+            (\theta -> analyticPathwiseGrad theta 0.5 1.0 == analyticPolicyGrad theta 0.5 1.0)
             [0, 0.5, 1, 2, 3, 5, 7, 10],
-        check "REINFORCE independent of σ (as it should: both sides use σ)" $
+        check "score independent of sigma" $
           all
-            ( \sigma ->
-                reinforceGrad 3.0 sigma 1.0 == closedFormGrad 3.0 sigma 1.0
-            )
+            (\sigma -> analyticScoreGrad 3.0 sigma 1.0 == analyticPolicyGrad 3.0 sigma 1.0)
             [0.1, 0.25, 0.5, 1.0, 2.0],
-        check "Pathwise independent of σ" $
+        check "pathwise independent of sigma" $
           all
-            ( \sigma ->
-                pathwiseGrad 3.0 sigma 1.0 == closedFormGrad 3.0 sigma 1.0
-            )
+            (\sigma -> analyticPathwiseGrad 3.0 sigma 1.0 == analyticPolicyGrad 3.0 sigma 1.0)
             [0.1, 0.25, 0.5, 1.0, 2.0],
-        check "REINFORCE / pathwise sweep (θ, σ) cross" $
+        check "score / pathwise sweep (theta, sigma) cross" $
           all
             ( \(theta, sigma) ->
-                reinforceGrad theta sigma 1.0 == pathwiseGrad theta sigma 1.0
+                analyticScoreGrad theta sigma 1.0 == analyticPathwiseGrad theta sigma 1.0
             )
             [(theta, sigma) | theta <- [0, 1, 2, 3], sigma <- [0.1, 0.5, 1.0]]
       ]

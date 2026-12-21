@@ -1,79 +1,41 @@
--- | Policy-gradient estimator axes for the REINFORCE == pathwise oracle.
+-- | Analytic expectations for one Gaussian-policy, quadratic-reward example.
 --
--- The instance table (loom/instance-table.md §1) names two estimator axes:
+-- These are not sample estimators. Nothing here samples an action, consumes a
+-- trajectory, represents a policy distribution, or differentiates a program.
+-- Each function evaluates the exact expectation of one gradient estimator for
+-- @a ~ N(θ, σ²)@ with reward @R(a) = -(a - a_target)²@, where both derivations
+-- reduce to @∇J = -2(θ - a_target)@:
 --
--- * REINFORCE (score-function): @PureProb (Dual r)@ — the continuation
---   carries a gradient component that accumulates via the dual-number product
---   rule: @(v,g)·(v',g') = (v·v', v·g' + g·v')@.  The log-policy score
---   function injects gradient-weighted-by-reward exactly when the continuation
---   multiplies by a score morphism.
+-- * @analyticScoreGrad@ is the expectation of the score-function
+--   (REINFORCE) term @R(a)·∇_θ log π(a)@;
+-- * @analyticPathwiseGrad@ is the expectation of the reparametrised term
+--   @∂R/∂a · ∂a/∂θ@ with @a = θ + σε@;
+-- * @analyticPolicyGrad@ is @∇J@ read directly off @J(θ)@.
 --
--- * Pathwise (reparametrization): the derivative is taken through the sample
---   @a = θ + σε@, so @∂R/∂θ = ∂R/∂a · 1@.
---
--- The oracle is: on a 1-step Gaussian policy @N(θ, σ²=0.25)@ with quadratic
--- reward @R(a) = -(a-1)²@, both estimators analytically reduce to
--- @∇J = -2(θ-1)@.  At @θ₀=3@ this is @-4@ — exact in Double.
+-- Their agreement checks the algebra of the two estimator axes. Sampling
+-- behaviour, estimator variance, and any automatic-differentiation carrier are
+-- a separate witness (see @rl-policy-gradient-witness@ in
+-- @loom/circuits-rl.md@); the removed local @Dual@ carrier was neither used
+-- here nor a client of it, and 'Circuit.Diff.Jet' / 'Circuit.Diff' already own
+-- that ground.
 module Circuit.RL.Estimator
-  ( -- * Dual scalar for score-function gradient accumulation
-    Dual (..),
-
-    -- * Estimators
-    reinforceGrad,
-    pathwiseGrad,
-    closedFormGrad,
+  ( analyticScoreGrad,
+    analyticPathwiseGrad,
+    analyticPolicyGrad,
   )
 where
 
 import Prelude
 
--- ---------------------------------------------------------------------------
--- Dual scalar — the score-function axis
--- ---------------------------------------------------------------------------
-
--- | Dual-number scalar: value plus accumulated gradient.
---
--- Multiplication follows the dual-number product rule: the gradient
--- component records the cross-derivative.  This naturally gives the
--- REINFORCE coupling: when a continuation multiplies a downstream reward
--- (value component) by a score function (gradient component), the result
--- records the reward-weighted score.
---
--- >>> Dual (2, 3) * Dual (5, 7)
--- Dual (10, 29)
---
--- Check: 2·5 = 10, 2·7 + 3·5 = 14+15 = 29 ✓
-newtype Dual a = Dual {getDual :: (a, a)}
-  deriving stock (Eq, Show)
-
-instance (Num a) => Num (Dual a) where
-  Dual (v1, g1) + Dual (v2, g2) = Dual (v1 + v2, g1 + g2)
-  Dual (v1, g1) * Dual (v2, g2) =
-    Dual (v1 * v2, v1 * g2 + g1 * v2)
-  negate (Dual (v, g)) = Dual (negate v, negate g)
-  abs = error "Dual: abs not defined"
-  signum = error "Dual: signum not defined"
-  fromInteger n = Dual (fromInteger n, 0)
-
-instance (Fractional a) => Fractional (Dual a) where
-  fromRational r = Dual (fromRational r, 0)
-  recip (Dual (v, g)) =
-    Dual (recip v, negate g / (v * v))
-  {-# INLINE recip #-}
-
--- ---------------------------------------------------------------------------
--- Gaussian central moments (exact, polynomial)
--- ---------------------------------------------------------------------------
-
--- | The k-th central moment E[(a-μ)^k] for a ~ N(μ, σ²).  For symmetric
--- Gaussians, odd moments vanish.  Even moments: E[z^(2m)] = σ^(2m)·(2m-1)!!.
+-- | The k-th central moment @E[(a-μ)^k]@ for @a ~ N(μ, σ²)@. Symmetric
+-- Gaussians have vanishing odd moments; even moments are
+-- @E[z^(2m)] = σ^(2m)·(2m-1)!!@.
 --
 -- >>> gaussMoment 0.5 0
 -- 1.0
+--
 -- >>> gaussMoment 0.5 2
 -- 0.25
--- >>> gaussMoment 0.5 4
--- 0.1875
 gaussMoment :: Double -> Int -> Double
 gaussMoment sigma k
   | odd k = 0
@@ -82,57 +44,41 @@ gaussMoment sigma k
           doubleFact n = product [n, n - 2 .. 2]
        in (sigmaSq ** fromIntegral (k `div` 2)) * fromIntegral (doubleFact (k - 1))
 
--- ---------------------------------------------------------------------------
--- Estimators
--- ---------------------------------------------------------------------------
-
--- | Closed-form gradient for Gaussian policy N(θ, σ²) with quadratic reward
+-- | Expected score-function (REINFORCE) gradient for @N(θ, σ²)@ and
 -- @R(a) = -(a - a_target)²@.
 --
--- @J(θ) = E[R(a)] = -(σ² + (θ - a_target)²)@, so @∇J = -2(θ - a_target)@.
---
--- >>> closedFormGrad 3.0 0.5 1.0
--- -4.0
-closedFormGrad :: Double -> Double -> Double -> Double
-closedFormGrad theta _sigma aTarget = -(2 * (theta - aTarget))
-
--- | REINFORCE (score-function) gradient estimator for Gaussian policy.
---
--- @∇J = E[R(a) · ∇_θ log π(a)]@ where @∇_θ log π(a) = (a-θ)/σ²@.
---
--- The analytical expectation uses Gaussian central moments.
--- Let @z = a-θ@, @δ = θ-a_target@:
+-- With @z = a-θ@ and @δ = θ-a_target@:
 --
 -- @
---   R(a) = -(a - a_target)² = -(z+δ)²
---   R(a)(a-θ)/σ² = -(z+δ)²·z/σ² = -(z³ + 2δz² + δ²z)/σ²
---   E[R(a)(a-θ)/σ²] = -(1/σ²)(E[z³] + 2δ·E[z²] + δ²·E[z])
---                   = -(1/σ²)(0 + 2δσ² + 0) = -2δ
---                   = -2(θ-a_target)
+--   R(a)·(a-θ)/σ² = -(z+δ)²·z/σ² = -(z³ + 2δz² + δ²z)/σ²
+--   E[·] = -(E[z³] + 2δ·E[z²] + δ²·E[z])/σ² = -2δ
 -- @
 --
--- >>> reinforceGrad 3.0 0.5 1.0
+-- >>> analyticScoreGrad 3.0 0.5 1.0
 -- -4.0
-reinforceGrad :: Double -> Double -> Double -> Double
-reinforceGrad theta sigma aTarget =
+analyticScoreGrad :: Double -> Double -> Double -> Double
+analyticScoreGrad theta sigma aTarget =
   let sigmaSq = sigma * sigma
       delta = theta - aTarget
-      -- E[-(a-a_target)²·(a-θ)/σ²] = -E[z³+2δz²+δ²z]/σ²
-      -- where z = a-θ ~ N(0,σ²)
-      cubicTerm = gaussMoment sigma 3 -- 0
-      quadTerm = 2 * delta * gaussMoment sigma 2 -- 2δσ²
-      linearTerm = delta * delta * gaussMoment sigma 1 -- 0
+      cubicTerm = gaussMoment sigma 3
+      quadTerm = 2 * delta * gaussMoment sigma 2
+      linearTerm = delta * delta * gaussMoment sigma 1
    in -((cubicTerm + quadTerm + linearTerm) / sigmaSq)
 
--- | Pathwise (reparametrization) gradient estimator for Gaussian policy.
+-- | Expected pathwise (reparametrisation) gradient for @N(θ, σ²)@.
 --
--- @a = θ + σε@ with @ε ~ N(0,1)@.
--- @∂R/∂θ = ∂R/∂a · ∂a/∂θ = -2(a - a_target) · 1 = -2(θ+σε-a_target)@.
--- @E[∂R/∂θ] = -2(θ-a_target)@ since @E[ε] = 0@.
+-- @∂R/∂θ = -2(θ+σε-a_target)·1@, so the expectation is @-2(θ-a_target)@
+-- because @E[ε] = 0@.
 --
--- >>> pathwiseGrad 3.0 0.5 1.0
+-- >>> analyticPathwiseGrad 3.0 0.5 1.0
 -- -4.0
-pathwiseGrad :: Double -> Double -> Double -> Double
-pathwiseGrad theta sigma aTarget =
-  -- E[-2(θ+σε-a_target)] where ε ~ N(0,1), E[ε] = 0
+analyticPathwiseGrad :: Double -> Double -> Double -> Double
+analyticPathwiseGrad theta sigma aTarget =
   (-(2 * theta)) + (2 * aTarget) + (-(2 * sigma * gaussMoment 1 1))
+
+-- | @∇J@ for @J(θ) = E[R(a)] = -(σ² + (θ-a_target)²)@, i.e. @-2(θ-a_target)@.
+--
+-- >>> analyticPolicyGrad 3.0 0.5 1.0
+-- -4.0
+analyticPolicyGrad :: Double -> Double -> Double -> Double
+analyticPolicyGrad theta _sigma aTarget = -(2 * (theta - aTarget))
