@@ -49,10 +49,9 @@ module Circuit.RL.GridWorld
   )
 where
 
-import Circuit.Category (id, (.))
+import Circuit.Category (Dir, Pos, Uniform, id, (.))
 import Circuit.Channel (Step (Step))
 import Circuit.Prob (Prob, PureProb, embed, pureToProb, runPureProb, score)
-import Circuit.Uniform (Dir, Pos, Uniform)
 import Data.Functor.Identity (Identity)
 import Data.List (foldl', maximumBy)
 import Data.Ord (comparing)
